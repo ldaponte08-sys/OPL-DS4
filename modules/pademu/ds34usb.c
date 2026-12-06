@@ -17,11 +17,12 @@
 #define REQ_USB_OUT (USB_DIR_OUT | USB_TYPE_CLASS | USB_RECIP_INTERFACE)
 #define REQ_USB_IN  (USB_DIR_IN | USB_TYPE_CLASS | USB_RECIP_INTERFACE)
 
+#define DS4_HID_IFACE  3
 #define DS4_EP_MAX_PKT 64
 
 #define MAX_PADS 4
 
-static u8 output_01_report[] __attribute__((unused)) =
+static u8 output_01_report[] =
     {
         0x00,
         0x00, 0x00, 0x00, 0x00,
@@ -35,6 +36,41 @@ static u8 output_01_report[] __attribute__((unused)) =
         0x00, 0x00, 0x00, 0x00, 0x00,
         0x00, 0x00, 0x00, 0x00, 0x00,
         0x00, 0x00, 0x00};
+
+static u8 ds4_out_05[] =
+    {
+        0x05,
+        0x03,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+        0x00};
 
 static u8 led_patterns[][2] =
     {
@@ -68,6 +104,7 @@ static void usb_config_set(int result, int count, void *arg);
 UsbDriver usb_driver = {NULL, NULL, "ds34usb", usb_probe, usb_connect, usb_disconnect};
 
 static void DS3USB_init(int pad);
+static void DS4USB_init(int pad);
 static void readReport(u8 *data, int pad);
 static int LEDRumble(u8 *led, u8 lrum, u8 rrum, int pad);
 
@@ -218,7 +255,6 @@ static void usb_release(int pad)
 
 static int usb_resulCode = 1;
 
-static void usb_data_cb(int resultCode, int bytes, void *arg) __attribute__((unused));
 static void usb_data_cb(int resultCode, int bytes, void *arg)
 {
     int pad = (int)arg;
@@ -255,14 +291,13 @@ static void usb_config_set(int result, int count, void *arg)
         led[3] = 0;
         LEDRumble(led, 0, 0, pad);
     } else if (ds34pad[pad].type == DS4) {
+        DS4USB_init(pad);
+        DelayThread(10000);
         led[0] = rgbled_patterns[pad][1][0];
         led[1] = rgbled_patterns[pad][1][1];
         led[2] = rgbled_patterns[pad][1][2];
         led[3] = 0;
-        ds34pad[pad].oldled[0] = led[0];
-        ds34pad[pad].oldled[1] = led[1];
-        ds34pad[pad].oldled[2] = led[2];
-        ds34pad[pad].oldled[3] = led[3];
+        LEDRumble(led, 0, 0, pad);
     }
 
     ds34pad[pad].status |= DS34USB_STATE_RUNNING;
@@ -278,6 +313,19 @@ static void DS3USB_init(int pad)
     usb_buf[3] = 0x00;
 
     UsbControlTransfer(ds34pad[pad].controlEndp, REQ_USB_OUT, USB_REQ_SET_REPORT, (HID_USB_GET_REPORT_FEATURE << 8) | 0xF4, 0, 4, usb_buf, NULL, NULL);
+}
+
+static void DS4USB_init(int pad)
+{
+    mips_memset(usb_buf, 0, sizeof(usb_buf));
+
+    UsbControlTransfer(ds34pad[pad].controlEndp, REQ_USB_IN, USB_REQ_GET_REPORT, (HID_USB_GET_REPORT_FEATURE << 8) | 0x02, DS4_HID_IFACE, 37, usb_buf, NULL, NULL);
+    DelayThread(10000);
+
+    if (ds34pad[pad].outEndp >= 0) {
+        mips_memcpy(usb_buf, ds4_out_05, sizeof(ds4_out_05));
+        UsbInterruptTransfer(ds34pad[pad].outEndp, usb_buf, sizeof(ds4_out_05), usb_cmd_cb, (void *)pad);
+    }
 }
 
 #define MAX_DELAY 10
@@ -381,8 +429,214 @@ static int LEDRumble(u8 *led, u8 lrum, u8 rrum, int pad)
 {
     int ret = 0;
 
-    if (ds34pad[pad].type == DS4) {
-        ds34pad[pad].oldled[0] = led[0];
-        ds34pad[pad].oldled[1] = led[1];
-        ds34pad[pad].oldled[2] = led[2];
-        ds34pad[pad].old
+    PollSema(ds34pad[pad].cmd_sema);
+
+    mips_memset(usb_buf, 0, sizeof(usb_buf));
+
+    if (ds34pad[pad].type == DS3) {
+        mips_memcpy(usb_buf, output_01_report, sizeof(output_01_report));
+
+        usb_buf[1] = 0xFE; // rt
+        usb_buf[2] = rrum; // rp
+        usb_buf[3] = 0xFE; // lt
+        usb_buf[4] = lrum; // lp
+
+        usb_buf[9] = led[0] & 0x7F; // LED Conf
+
+        if (led[3]) // means charging, so blink
+        {
+            usb_buf[13] = 0x32;
+            usb_buf[18] = 0x32;
+            usb_buf[23] = 0x32;
+            usb_buf[28] = 0x32;
+        }
+
+        ret = UsbControlTransfer(ds34pad[pad].controlEndp, REQ_USB_OUT, USB_REQ_SET_REPORT, (HID_USB_SET_REPORT_OUTPUT << 8) | 0x01, 0, sizeof(output_01_report), usb_buf, usb_cmd_cb, (void *)pad);
+    } else if (ds34pad[pad].type == DS4) {
+        mips_memcpy(usb_buf, ds4_out_05, sizeof(ds4_out_05));
+
+        usb_buf[4] = rrum; // right motor
+        usb_buf[5] = lrum; // left motor
+
+        usb_buf[6] = led[0]; // red
+        usb_buf[7] = led[1]; // green
+        usb_buf[8] = led[2]; // blue
+
+        if (led[3]) // charging blink
+        {
+            usb_buf[9]  = 0x32;
+            usb_buf[10] = 0x32;
+        }
+
+        if (ds34pad[pad].outEndp >= 0) {
+            ret = UsbInterruptTransfer(ds34pad[pad].outEndp, usb_buf, sizeof(ds4_out_05), usb_cmd_cb, (void *)pad);
+        } else {
+            ret = UsbControlTransfer(ds34pad[pad].controlEndp, REQ_USB_OUT, USB_REQ_SET_REPORT, (HID_USB_SET_REPORT_OUTPUT << 8) | 0x05, DS4_HID_IFACE, sizeof(ds4_out_05), usb_buf, usb_cmd_cb, (void *)pad);
+        }
+    }
+
+    ds34pad[pad].oldled[0] = led[0];
+    ds34pad[pad].oldled[1] = led[1];
+    ds34pad[pad].oldled[2] = led[2];
+    ds34pad[pad].oldled[3] = led[3];
+
+    return ret;
+}
+
+static unsigned int timeout(void *arg)
+{
+    int sema = (int)arg;
+    iSignalSema(sema);
+    return 0;
+}
+
+static void TransferWait(int sema)
+{
+    iop_sys_clock_t cmd_timeout;
+
+    cmd_timeout.lo = 200000;
+    cmd_timeout.hi = 0;
+
+    if (SetAlarm(&cmd_timeout, timeout, (void *)sema) == 0) {
+        WaitSema(sema);
+        CancelAlarm(timeout, NULL);
+    }
+}
+
+void ds34usb_set_rumble(u8 lrum, u8 rrum, int port)
+{
+    WaitSema(ds34pad[port].sema);
+
+    ds34pad[port].update_rum = 1;
+    ds34pad[port].lrum = lrum;
+    ds34pad[port].rrum = rrum;
+
+    SignalSema(ds34pad[port].sema);
+}
+
+int ds34usb_get_data(u8 *dst, int size, int port)
+{
+    int ret = 0;
+    int reqSize = (ds34pad[port].type == DS4) ? DS4_EP_MAX_PKT : MAX_BUFFER_SIZE;
+
+    WaitSema(ds34pad[port].sema);
+
+    PollSema(ds34pad[port].sema);
+
+    usb_resulCode = 1;
+    ret = UsbInterruptTransfer(ds34pad[port].interruptEndp, usb_buf, reqSize, usb_data_cb, (void *)port);
+
+    if (ret == USB_RC_OK) {
+        TransferWait(ds34pad[port].sema);
+        if (!usb_resulCode)
+            readReport(usb_buf, port);
+
+        usb_resulCode = 1;
+    } else {
+        DPRINTF("DS34USB: ds34usb_get_data usb transfer error %d\n", ret);
+    }
+
+    mips_memcpy(dst, ds34pad[port].data, size);
+    ret = ds34pad[port].analog_btn & 1;
+
+    if (ds34pad[port].update_rum) {
+        ret = LEDRumble(ds34pad[port].oldled, ds34pad[port].lrum, ds34pad[port].rrum, port);
+        if (ret == USB_RC_OK)
+            TransferWait(ds34pad[port].cmd_sema);
+        else
+            DPRINTF("DS34USB: LEDRumble usb transfer error %d\n", ret);
+
+        ds34pad[port].update_rum = 0;
+    }
+
+    SignalSema(ds34pad[port].sema);
+
+    return ret;
+}
+
+void ds34usb_set_mode(int mode, int lock, int port)
+{
+    if (lock == 3)
+        ds34pad[port].analog_btn = 3;
+    else
+        ds34pad[port].analog_btn = mode;
+}
+
+void ds34usb_reset()
+{
+    int pad;
+
+    for (pad = 0; pad < MAX_PADS; pad++)
+        usb_release(pad);
+}
+
+int ds34usb_get_status(int port)
+{
+    int ret;
+
+    WaitSema(ds34pad[port].sema);
+    ret = ds34pad[port].status;
+    SignalSema(ds34pad[port].sema);
+
+    return ret;
+}
+
+int ds34usb_get_model(int port)
+{
+    int ret;
+
+    WaitSema(ds34pad[port].sema);
+    if (ds34pad[port].type == GUITAR_GH || ds34pad[port].type == GUITAR_RB) {
+        ret = MODEL_GUITAR;
+    } else {
+        ret = MODEL_PS2;
+    }
+    SignalSema(ds34pad[port].sema);
+
+    return ret;
+}
+
+int ds34usb_init(u8 pads, u8 options)
+{
+    int pad;
+
+    for (pad = 0; pad < MAX_PADS; pad++) {
+        ds34pad[pad].status = 0;
+        ds34pad[pad].devId = -1;
+        ds34pad[pad].oldled[0] = 0;
+        ds34pad[pad].oldled[1] = 0;
+        ds34pad[pad].oldled[2] = 0;
+        ds34pad[pad].oldled[3] = 0;
+        ds34pad[pad].lrum = 0;
+        ds34pad[pad].rrum = 0;
+        ds34pad[pad].update_rum = 1;
+        ds34pad[pad].sema = -1;
+        ds34pad[pad].cmd_sema = -1;
+        ds34pad[pad].controlEndp = -1;
+        ds34pad[pad].interruptEndp = -1;
+        ds34pad[pad].enabled = (pads >> pad) & 1;
+        ds34pad[pad].type = 0;
+
+        ds34pad[pad].data[0] = 0xFF;
+        ds34pad[pad].data[1] = 0xFF;
+        ds34pad[pad].analog_btn = 0;
+
+        mips_memset(&ds34pad[pad].data[2], 0x7F, 4);
+        mips_memset(&ds34pad[pad].data[6], 0x00, 12);
+
+        ds34pad[pad].sema = CreateMutex(IOP_MUTEX_UNLOCKED);
+        ds34pad[pad].cmd_sema = CreateMutex(IOP_MUTEX_UNLOCKED);
+
+        if (ds34pad[pad].sema < 0 || ds34pad[pad].cmd_sema < 0) {
+            DPRINTF("DS34USB: Failed to allocate I/O semaphore.\n");
+            return 0;
+        }
+    }
+
+    if (UsbRegisterDriver(&usb_driver) != USB_RC_OK) {
+        DPRINTF("DS34USB: Error registering USB devices\n");
+        return 0;
+    }
+
+    return 1;
+}
