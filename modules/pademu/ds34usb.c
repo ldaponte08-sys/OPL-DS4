@@ -21,7 +21,7 @@
 
 #define MAX_PADS 4
 
-static u8 output_01_report[] =
+static u8 output_01_report[] __attribute__((unused)) =
     {
         0x00,
         0x00, 0x00, 0x00, 0x00,
@@ -218,6 +218,7 @@ static void usb_release(int pad)
 
 static int usb_resulCode = 1;
 
+static void usb_data_cb(int resultCode, int bytes, void *arg) __attribute__((unused));
 static void usb_data_cb(int resultCode, int bytes, void *arg)
 {
     int pad = (int)arg;
@@ -340,4 +341,48 @@ static void readReport(u8 *data, int pad_idx)
             padMacroPerform(&pad->ds2, report->PSButton);
 
             if (report->PSButton) {                                   // display battery level
-                if (report->Share && (pad->btn_delay
+                if (report->Share && (pad->btn_delay == MAX_DELAY)) { // PS + Share
+                    if (pad->analog_btn < 2)                          // unlocked mode
+                        pad->analog_btn = !pad->analog_btn;
+
+                    pad->oldled[0] = rgbled_patterns[pad_idx][(pad->analog_btn & 1)][0];
+                    pad->oldled[1] = rgbled_patterns[pad_idx][(pad->analog_btn & 1)][1];
+                    pad->oldled[2] = rgbled_patterns[pad_idx][(pad->analog_btn & 1)][2];
+                    pad->btn_delay = 1;
+                } else {
+                    pad->oldled[0] = report->Battery;
+                    pad->oldled[1] = 0;
+                    pad->oldled[2] = 0;
+
+                    if (pad->btn_delay < MAX_DELAY)
+                        pad->btn_delay++;
+                }
+            } else {
+                pad->oldled[0] = rgbled_patterns[pad_idx][(pad->analog_btn & 1)][0];
+                pad->oldled[1] = rgbled_patterns[pad_idx][(pad->analog_btn & 1)][1];
+                pad->oldled[2] = rgbled_patterns[pad_idx][(pad->analog_btn & 1)][2];
+
+                if (pad->btn_delay > 0)
+                    pad->btn_delay--;
+            }
+
+            if (report->Power != 0xB && report->Usb_plugged) // charging
+                pad->oldled[3] = 1;
+            else
+                pad->oldled[3] = 0;
+        }
+        if (pad->btn_delay > 0) {
+            pad->update_rum = 1;
+        }
+    }
+}
+
+static int LEDRumble(u8 *led, u8 lrum, u8 rrum, int pad)
+{
+    int ret = 0;
+
+    if (ds34pad[pad].type == DS4) {
+        ds34pad[pad].oldled[0] = led[0];
+        ds34pad[pad].oldled[1] = led[1];
+        ds34pad[pad].oldled[2] = led[2];
+        ds34pad[pad].old
