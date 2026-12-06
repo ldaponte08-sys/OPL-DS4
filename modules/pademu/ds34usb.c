@@ -100,6 +100,7 @@ int usb_connect(int devId)
     UsbConfigDescriptor *config;
     UsbInterfaceDescriptor *interface;
     UsbEndpointDescriptor *endpoint;
+    u8 *desc;
     int inHidInterface = 0;
 
     DPRINTF("DS34USB: connect: devId=%i\n", devId);
@@ -143,12 +144,15 @@ int usb_connect(int devId)
 
     endpoint = (UsbEndpointDescriptor *)UsbGetDeviceStaticDescriptor(devId, NULL, USB_DT_ENDPOINT);
 
-    while (endpoint != NULL && endpoint->bLength > 0 && epCount-- > 0) {
+    while (endpoint != NULL && epCount-- > 0) {
+        desc = (u8 *)endpoint;
+        if (desc[0] == 0)
+            break;
+
         if (ds34pad[pad].type == DS4) {
-            if (endpoint->bDescriptorType == USB_DT_INTERFACE) {
-                UsbInterfaceDescriptor *ifDesc = (UsbInterfaceDescriptor *)endpoint;
-                inHidInterface = (ifDesc->bInterfaceClass == 3) ? 1 : 0;
-            } else if (endpoint->bDescriptorType == USB_DT_ENDPOINT && endpoint->bmAttributes == USB_ENDPOINT_XFER_INT) {
+            if (desc[1] == USB_DT_INTERFACE && desc[0] >= 9) {
+                inHidInterface = (desc[5] == 3) ? 1 : 0;
+            } else if (desc[1] == USB_DT_ENDPOINT && endpoint->bmAttributes == USB_ENDPOINT_XFER_INT) {
                 if (inHidInterface) {
                     if ((endpoint->bEndpointAddress & USB_ENDPOINT_DIR_MASK) == USB_DIR_IN && ds34pad[pad].interruptEndp < 0) {
                         ds34pad[pad].interruptEndp = UsbOpenEndpointAligned(devId, endpoint);
@@ -174,7 +178,7 @@ int usb_connect(int devId)
         if (ds34pad[pad].type == DS4 && ds34pad[pad].interruptEndp >= 0 && ds34pad[pad].outEndp >= 0)
             break;
 
-        endpoint = (UsbEndpointDescriptor *)((char *)endpoint + endpoint->bLength);
+        endpoint = (UsbEndpointDescriptor *)(desc + desc[0]);
     }
 
     if (ds34pad[pad].interruptEndp < 0 || (ds34pad[pad].type != DS4 && ds34pad[pad].outEndp < 0)) {
