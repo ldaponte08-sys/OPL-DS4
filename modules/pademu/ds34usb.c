@@ -136,12 +136,15 @@ int usb_connect(int devId)
         epCount = interface->bNumEndpoints - 1;
     } else {
         ds34pad[pad].type = DS4;
-        epCount = 20; // ds4 v2 returns interface->bNumEndpoints as 0
+        epCount = 32;
     }
 
     endpoint = (UsbEndpointDescriptor *)UsbGetDeviceStaticDescriptor(devId, NULL, USB_DT_ENDPOINT);
 
     do {
+        if (endpoint->bLength == 0)
+            break;
+
         if (endpoint->bmAttributes == USB_ENDPOINT_XFER_INT) {
             if ((endpoint->bEndpointAddress & USB_ENDPOINT_DIR_MASK) == USB_DIR_IN && ds34pad[pad].interruptEndp < 0) {
                 ds34pad[pad].interruptEndp = UsbOpenEndpointAligned(devId, endpoint);
@@ -157,7 +160,7 @@ int usb_connect(int devId)
 
     } while (epCount--);
 
-    if (ds34pad[pad].interruptEndp < 0 || ds34pad[pad].outEndp < 0) {
+    if (ds34pad[pad].interruptEndp < 0 || (ds34pad[pad].type != DS4 && ds34pad[pad].outEndp < 0)) {
         usb_release(pad);
         return 1;
     }
@@ -242,14 +245,17 @@ static void usb_config_set(int result, int count, void *arg)
         DelayThread(10000);
         led[0] = led_patterns[pad][1];
         led[3] = 0;
+        LEDRumble(led, 0, 0, pad);
     } else if (ds34pad[pad].type == DS4) {
         led[0] = rgbled_patterns[pad][1][0];
         led[1] = rgbled_patterns[pad][1][1];
         led[2] = rgbled_patterns[pad][1][2];
         led[3] = 0;
+        ds34pad[pad].oldled[0] = led[0];
+        ds34pad[pad].oldled[1] = led[1];
+        ds34pad[pad].oldled[2] = led[2];
+        ds34pad[pad].oldled[3] = led[3];
     }
-
-    LEDRumble(led, 0, 0, pad);
 
     ds34pad[pad].status |= DS34USB_STATE_RUNNING;
 
@@ -367,6 +373,14 @@ static int LEDRumble(u8 *led, u8 lrum, u8 rrum, int pad)
 {
     int ret = 0;
 
+    if (ds34pad[pad].type == DS4) {
+        ds34pad[pad].oldled[0] = led[0];
+        ds34pad[pad].oldled[1] = led[1];
+        ds34pad[pad].oldled[2] = led[2];
+        ds34pad[pad].oldled[3] = led[3];
+        return USB_RC_OK;
+    }
+
     PollSema(ds34pad[pad].cmd_sema);
 
     mips_memset(usb_buf, 0, sizeof(usb_buf));
@@ -390,24 +404,6 @@ static int LEDRumble(u8 *led, u8 lrum, u8 rrum, int pad)
         }
 
         ret = UsbControlTransfer(ds34pad[pad].controlEndp, REQ_USB_OUT, USB_REQ_SET_REPORT, (HID_USB_SET_REPORT_OUTPUT << 8) | 0x01, 0, sizeof(output_01_report), usb_buf, usb_cmd_cb, (void *)pad);
-    } else if (ds34pad[pad].type == DS4) {
-        usb_buf[0] = 0x05;
-        usb_buf[1] = 0xFF;
-
-        usb_buf[4] = rrum * 255; // ds4 has full control
-        usb_buf[5] = lrum;
-
-        usb_buf[6] = led[0]; // r
-        usb_buf[7] = led[1]; // g
-        usb_buf[8] = led[2]; // b
-
-        if (led[3]) // means charging, so blink
-        {
-            usb_buf[9] = 0x80;  // Time to flash bright (255 = 2.5 seconds)
-            usb_buf[10] = 0x80; // Time to flash dark (255 = 2.5 seconds)
-        }
-
-        ret = UsbInterruptTransfer(ds34pad[pad].outEndp, usb_buf, 32, usb_cmd_cb, (void *)pad);
     }
 
     ds34pad[pad].oldled[0] = led[0];
@@ -473,13 +469,17 @@ int ds34usb_get_data(u8 *dst, int size, int port)
     ret = ds34pad[port].analog_btn & 1;
 
     if (ds34pad[port].update_rum) {
-        ret = LEDRumble(ds34pad[port].oldled, ds34pad[port].lrum, ds34pad[port].rrum, port);
-        if (ret == USB_RC_OK)
-            TransferWait(ds34pad[port].cmd_sema);
-        else
-            DPRINTF("DS34USB: LEDRumble usb transfer error %d\n", ret);
+        if (ds34pad[port].type == DS4) {
+            ds34pad[port].update_rum = 0;
+        } else {
+            ret = LEDRumble(ds34pad[port].oldled, ds34pad[port].lrum, ds34pad[port].rrum, port);
+            if (ret == USB_RC_OK)
+                TransferWait(ds34pad[port].cmd_sema);
+            else
+                DPRINTF("DS34USB: LEDRumble usb transfer error %d\n", ret);
 
-        ds34pad[port].update_rum = 0;
+            ds34pad[port].update_rum = 0;
+        }
     }
 
     SignalSema(ds34pad[port].sema);
