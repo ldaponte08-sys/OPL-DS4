@@ -100,6 +100,7 @@ int usb_connect(int devId)
     UsbConfigDescriptor *config;
     UsbInterfaceDescriptor *interface;
     UsbEndpointDescriptor *endpoint;
+    int inHidInterface = 0;
 
     DPRINTF("DS34USB: connect: devId=%i\n", devId);
 
@@ -137,20 +138,36 @@ int usb_connect(int devId)
         epCount = interface->bNumEndpoints - 1;
     } else {
         ds34pad[pad].type = DS4;
-        epCount = 64;
+        epCount = 128;
     }
 
     endpoint = (UsbEndpointDescriptor *)UsbGetDeviceStaticDescriptor(devId, NULL, USB_DT_ENDPOINT);
 
     while (endpoint != NULL && endpoint->bLength > 0 && epCount-- > 0) {
-        if (endpoint->bmAttributes == USB_ENDPOINT_XFER_INT) {
-            if ((endpoint->bEndpointAddress & USB_ENDPOINT_DIR_MASK) == USB_DIR_IN && ds34pad[pad].interruptEndp < 0) {
-                ds34pad[pad].interruptEndp = UsbOpenEndpointAligned(devId, endpoint);
-                DPRINTF("DS34USB: register Event endpoint id =%i addr=%02X packetSize=%i\n", ds34pad[pad].interruptEndp, endpoint->bEndpointAddress, (unsigned short int)endpoint->wMaxPacketSizeHB << 8 | endpoint->wMaxPacketSizeLB);
+        if (ds34pad[pad].type == DS4) {
+            if (endpoint->bDescriptorType == USB_DT_INTERFACE) {
+                UsbInterfaceDescriptor *ifDesc = (UsbInterfaceDescriptor *)endpoint;
+                inHidInterface = (ifDesc->bInterfaceClass == 3) ? 1 : 0;
+            } else if (endpoint->bDescriptorType == USB_DT_ENDPOINT && endpoint->bmAttributes == USB_ENDPOINT_XFER_INT) {
+                if (inHidInterface) {
+                    if ((endpoint->bEndpointAddress & USB_ENDPOINT_DIR_MASK) == USB_DIR_IN && ds34pad[pad].interruptEndp < 0) {
+                        ds34pad[pad].interruptEndp = UsbOpenEndpointAligned(devId, endpoint);
+                    }
+                    if ((endpoint->bEndpointAddress & USB_ENDPOINT_DIR_MASK) == USB_DIR_OUT && ds34pad[pad].outEndp < 0) {
+                        ds34pad[pad].outEndp = UsbOpenEndpointAligned(devId, endpoint);
+                    }
+                }
             }
-            if ((endpoint->bEndpointAddress & USB_ENDPOINT_DIR_MASK) == USB_DIR_OUT && ds34pad[pad].outEndp < 0) {
-                ds34pad[pad].outEndp = UsbOpenEndpointAligned(devId, endpoint);
-                DPRINTF("DS34USB: register Output endpoint id =%i addr=%02X packetSize=%i\n", ds34pad[pad].outEndp, endpoint->bEndpointAddress, (unsigned short int)endpoint->wMaxPacketSizeHB << 8 | endpoint->wMaxPacketSizeLB);
+        } else {
+            if (endpoint->bmAttributes == USB_ENDPOINT_XFER_INT) {
+                if ((endpoint->bEndpointAddress & USB_ENDPOINT_DIR_MASK) == USB_DIR_IN && ds34pad[pad].interruptEndp < 0) {
+                    ds34pad[pad].interruptEndp = UsbOpenEndpointAligned(devId, endpoint);
+                    DPRINTF("DS34USB: register Event endpoint id =%i addr=%02X packetSize=%i\n", ds34pad[pad].interruptEndp, endpoint->bEndpointAddress, (unsigned short int)endpoint->wMaxPacketSizeHB << 8 | endpoint->wMaxPacketSizeLB);
+                }
+                if ((endpoint->bEndpointAddress & USB_ENDPOINT_DIR_MASK) == USB_DIR_OUT && ds34pad[pad].outEndp < 0) {
+                    ds34pad[pad].outEndp = UsbOpenEndpointAligned(devId, endpoint);
+                    DPRINTF("DS34USB: register Output endpoint id =%i addr=%02X packetSize=%i\n", ds34pad[pad].outEndp, endpoint->bEndpointAddress, (unsigned short int)endpoint->wMaxPacketSizeHB << 8 | endpoint->wMaxPacketSizeLB);
+                }
             }
         }
 
