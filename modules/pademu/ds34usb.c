@@ -11,8 +11,7 @@
 #include "sys_utils.h"
 #include "padmacro.h"
 
-// #define DPRINTF(x...) printf(x)
-#define DPRINTF(x...)
+#define DPRINTF(x...) printf(x)
 
 #define REQ_USB_OUT (USB_DIR_OUT | USB_TYPE_CLASS | USB_RECIP_INTERFACE)
 #define REQ_USB_IN  (USB_DIR_IN | USB_TYPE_CLASS | USB_RECIP_INTERFACE)
@@ -122,6 +121,8 @@ int usb_probe(int devId)
         return 0;
     }
 
+    DPRINTF("DS34USB: VID=%04X PID=%04X\n", device->idVendor, device->idProduct);
+
     if (device->idVendor == SONY_VID && (device->idProduct == GUITAR_HERO_PS3_PID || device->idProduct == ROCK_BAND_PS3_PID)) {
         return 1;
     }
@@ -205,6 +206,7 @@ int usb_connect(int devId)
     }
 
     if (ds34pad[pad].interruptEndp < 0 || (ds34pad[pad].type != DS4 && ds34pad[pad].outEndp < 0)) {
+        DPRINTF("DS34USB: missing required endpoint, releasing pad %d\n", pad);
         usb_release(pad);
         return 1;
     }
@@ -259,7 +261,7 @@ static void usb_data_cb(int resultCode, int bytes, void *arg)
 {
     int pad = (int)arg;
 
-    // DPRINTF("DS34USB: usb_data_cb: res %d, bytes %d, arg %p \n", resultCode, bytes, arg);
+    DPRINTF("DS34USB: usb_data_cb: res %d, bytes %d, arg %p\n", resultCode, bytes, arg);
 
     usb_resulCode = resultCode;
 
@@ -270,7 +272,7 @@ static void usb_cmd_cb(int resultCode, int bytes, void *arg)
 {
     int pad = (int)arg;
 
-    // DPRINTF("DS34USB: usb_cmd_cb: res %d, bytes %d, arg %p \n", resultCode, bytes, arg);
+    DPRINTF("DS34USB: usb_cmd_cb: res %d, bytes %d, arg %p\n", resultCode, bytes, arg);
 
     SignalSema(ds34pad[pad].cmd_sema);
 }
@@ -279,6 +281,8 @@ static void usb_config_set(int result, int count, void *arg)
 {
     int pad = (int)arg;
     u8 led[4];
+
+    DPRINTF("DS34USB: usb_config_set: res %d, count %d, pad %d\n", result, count, pad);
 
     PollSema(ds34pad[pad].sema);
 
@@ -333,6 +337,10 @@ static void DS4USB_init(int pad)
 static void readReport(u8 *data, int pad_idx)
 {
     ds34usb_device *pad = &ds34pad[pad_idx];
+
+    DPRINTF("DS34USB: buf[0..7]=%02X %02X %02X %02X %02X %02X %02X %02X\n",
+            data[0], data[1], data[2], data[3], data[4], data[5], data[6], data[7]);
+
     if (pad->type == GUITAR_GH || pad->type == GUITAR_RB) {
         struct ds3guitarreport *report;
 
@@ -530,6 +538,8 @@ int ds34usb_get_data(u8 *dst, int size, int port)
         TransferWait(ds34pad[port].sema);
         if (!usb_resulCode)
             readReport(usb_buf, port);
+        else
+            DPRINTF("DS34USB: transfer wait finished, usb_resulCode=%d\n", usb_resulCode);
 
         usb_resulCode = 1;
     } else {
