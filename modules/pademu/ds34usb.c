@@ -11,7 +11,11 @@
 #include "sys_utils.h"
 #include "padmacro.h"
 
+#ifdef DEBUG
 #define DPRINTF(x...) printf(x)
+#else
+#define DPRINTF(x...)
+#endif
 
 #define REQ_USB_OUT (USB_DIR_OUT | USB_TYPE_CLASS | USB_RECIP_INTERFACE)
 #define REQ_USB_IN  (USB_DIR_IN | USB_TYPE_CLASS | USB_RECIP_INTERFACE)
