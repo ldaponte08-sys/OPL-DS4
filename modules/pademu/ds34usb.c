@@ -139,12 +139,13 @@ int usb_probe(int devId)
 
 int usb_connect(int devId)
 {
-    int pad, epCount;
+    int pad;
     UsbDeviceDescriptor *device;
     UsbConfigDescriptor *config;
     UsbInterfaceDescriptor *interface;
     UsbEndpointDescriptor *endpoint;
-    u8 *desc;
+    u8 *desc, *end_desc;
+    u8 current_iface_class = 0;
 
     DPRINTF("DS34USB: connect: devId=%i\n", devId);
 
@@ -173,40 +174,42 @@ int usb_connect(int devId)
 
     if (device->idProduct == DS3_PID) {
         ds34pad[pad].type = DS3;
-        epCount = interface->bNumEndpoints - 1;
     } else if (device->idProduct == GUITAR_HERO_PS3_PID) {
         ds34pad[pad].type = GUITAR_GH;
-        epCount = interface->bNumEndpoints - 1;
     } else if (device->idProduct == ROCK_BAND_PS3_PID) {
         ds34pad[pad].type = GUITAR_RB;
-        epCount = interface->bNumEndpoints - 1;
     } else {
         ds34pad[pad].type = DS4;
-        epCount = 64;
     }
 
-    endpoint = (UsbEndpointDescriptor *)UsbGetDeviceStaticDescriptor(devId, NULL, USB_DT_ENDPOINT);
+    desc = (u8 *)interface;
+    end_desc = (u8 *)config + ((config->wTotalLengthHB << 8) | config->wTotalLengthLB);
 
-    while (endpoint != NULL && epCount-- > 0) {
-        desc = (u8 *)endpoint;
+    while (desc < end_desc) {
         if (desc[0] == 0)
             break;
 
-        if (desc[1] == USB_DT_ENDPOINT && endpoint->bmAttributes == USB_ENDPOINT_XFER_INT) {
-            if ((endpoint->bEndpointAddress & USB_ENDPOINT_DIR_MASK) == USB_DIR_IN && ds34pad[pad].interruptEndp < 0) {
-                ds34pad[pad].interruptEndp = UsbOpenEndpointAligned(devId, endpoint);
-                DPRINTF("DS34USB: register Event endpoint id =%i addr=%02X packetSize=%i\n", ds34pad[pad].interruptEndp, endpoint->bEndpointAddress, (unsigned short int)endpoint->wMaxPacketSizeHB << 8 | endpoint->wMaxPacketSizeLB);
-            }
-            if ((endpoint->bEndpointAddress & USB_ENDPOINT_DIR_MASK) == USB_DIR_OUT && ds34pad[pad].outEndp < 0) {
-                ds34pad[pad].outEndp = UsbOpenEndpointAligned(devId, endpoint);
-                DPRINTF("DS34USB: register Output endpoint id =%i addr=%02X packetSize=%i\n", ds34pad[pad].outEndp, endpoint->bEndpointAddress, (unsigned short int)endpoint->wMaxPacketSizeHB << 8 | endpoint->wMaxPacketSizeLB);
+        if (desc[1] == USB_DT_INTERFACE) {
+            UsbInterfaceDescriptor *if_desc = (UsbInterfaceDescriptor *)desc;
+            current_iface_class = if_desc->bInterfaceClass;
+        } else if (desc[1] == USB_DT_ENDPOINT) {
+            endpoint = (UsbEndpointDescriptor *)desc;
+            if ((ds34pad[pad].type != DS4 || current_iface_class == 0x03) &&
+                (endpoint->bmAttributes & USB_ENDPOINT_XFERTYPE_MASK) == USB_ENDPOINT_XFER_INT) {
+
+                if ((endpoint->bEndpointAddress & USB_ENDPOINT_DIR_MASK) == USB_DIR_IN && ds34pad[pad].interruptEndp < 0) {
+                    ds34pad[pad].interruptEndp = UsbOpenEndpointAligned(devId, endpoint);
+                }
+                if ((endpoint->bEndpointAddress & USB_ENDPOINT_DIR_MASK) == USB_DIR_OUT && ds34pad[pad].outEndp < 0) {
+                    ds34pad[pad].outEndp = UsbOpenEndpointAligned(devId, endpoint);
+                }
             }
         }
 
         if (ds34pad[pad].type == DS4 && ds34pad[pad].interruptEndp >= 0 && ds34pad[pad].outEndp >= 0)
             break;
 
-        endpoint = (UsbEndpointDescriptor *)(desc + desc[0]);
+        desc += desc[0];
     }
 
     if (ds34pad[pad].interruptEndp < 0 || (ds34pad[pad].type != DS4 && ds34pad[pad].outEndp < 0)) {
@@ -300,7 +303,7 @@ static void usb_config_set(int result, int count, void *arg)
         LEDRumble(led, 0, 0, pad);
     } else if (ds34pad[pad].type == DS4) {
         DS4USB_init(pad);
-        DelayThread(10000);
+        DelayThread(20000);
         led[0] = rgbled_patterns[pad][1][0];
         led[1] = rgbled_patterns[pad][1][1];
         led[2] = rgbled_patterns[pad][1][2];
@@ -326,14 +329,7 @@ static void DS3USB_init(int pad)
 static void DS4USB_init(int pad)
 {
     mips_memset(usb_buf, 0, sizeof(usb_buf));
-
-    UsbControlTransfer(ds34pad[pad].controlEndp, REQ_USB_IN, USB_REQ_GET_REPORT, (HID_USB_GET_REPORT_FEATURE << 8) | 0x02, DS4_HID_IFACE, 37, usb_buf, NULL, NULL);
     DelayThread(10000);
-
-    if (ds34pad[pad].outEndp >= 0) {
-        mips_memcpy(usb_buf, ds4_out_05, sizeof(ds4_out_05));
-        UsbInterruptTransfer(ds34pad[pad].outEndp, usb_buf, sizeof(ds4_out_05), usb_cmd_cb, (void *)pad);
-    }
 }
 
 #define MAX_DELAY 10
