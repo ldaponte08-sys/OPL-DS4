@@ -183,7 +183,7 @@ int usb_connect(int devId)
     }
 
     desc = (u8 *)interface;
-    end_desc = (u8 *)config + ((config->wTotalLengthHB << 8) | config->wTotalLengthLB);
+    end_desc = (u8 *)config + config->wTotalLength;
 
     while (desc < end_desc) {
         if (desc[0] == 0)
